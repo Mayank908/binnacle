@@ -3,13 +3,16 @@ use std::{env, path::PathBuf, process::ExitCode};
 const USAGE: &str =
     "usage: binnacle [--root <Tools dir>] table | doctor | run <tool|step> [args...]";
 
-fn emit<T: serde::Serialize>(v: &T) -> ExitCode {
+fn emit<T: serde::Serialize>(v: &T) -> bool {
     match serde_json::to_string_pretty(v) {
         Ok(s) => {
             println!("{s}");
-            ExitCode::SUCCESS
+            true
         }
-        Err(_) => ExitCode::from(2),
+        Err(e) => {
+            eprintln!("error: could not serialize output: {e}");
+            false
+        }
     }
 }
 
@@ -31,16 +34,24 @@ fn main() -> ExitCode {
         args.remove(0);
     }
     match args.first().map(String::as_str) {
-        Some("table") => emit(
-            &binnacle::STEPS
-                .iter()
-                .map(|s| serde_json::json!({"step": s.step, "name": s.name, "tool": s.tool}))
-                .collect::<Vec<_>>(),
-        ),
+        Some("table") => {
+            if emit(
+                &binnacle::STEPS
+                    .iter()
+                    .map(|s| serde_json::json!({"step": s.step, "name": s.name, "tool": s.tool}))
+                    .collect::<Vec<_>>(),
+            ) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(2)
+            }
+        }
         Some("doctor") => {
             let rows = binnacle::doctor(&root);
             let ok = rows.iter().all(|r| r.responds);
-            emit(&rows);
+            if !emit(&rows) {
+                return ExitCode::from(2);
+            }
             if ok {
                 ExitCode::SUCCESS
             } else {
@@ -49,7 +60,9 @@ fn main() -> ExitCode {
         }
         Some("run") if args.len() >= 2 => match binnacle::run_tool(&root, &args[1], &args[2..]) {
             Ok(env) => {
-                emit(&env);
+                if !emit(&env) {
+                    return ExitCode::from(2);
+                }
                 if env.passed {
                     ExitCode::SUCCESS
                 } else {
