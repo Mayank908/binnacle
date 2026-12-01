@@ -277,3 +277,102 @@ fn doctor_reports_responds_based_on_help_exit_code() {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn find_binary_preserves_prefix_and_profile_search_order() {
+    let root = scratch("search-order");
+    let exe = format!("keel{}", std::env::consts::EXE_SUFFIX);
+
+    let tools_rel = root
+        .join("Tools")
+        .join("keel")
+        .join("target")
+        .join("release");
+    fs::create_dir_all(&tools_rel).expect("mkdir Tools release");
+    let tools_rel_bin = tools_rel.join(&exe);
+    fs::write(&tools_rel_bin, b"stub").expect("write Tools release bin");
+    assert_eq!(binnacle::find_binary(&root, "keel"), Some(tools_rel_bin));
+
+    // Direct (<root>/<tool>) wins over <root>/Tools/<tool>, even if debug vs release.
+    let direct_dbg = root.join("keel").join("target").join("debug");
+    fs::create_dir_all(&direct_dbg).expect("mkdir direct debug");
+    let direct_dbg_bin = direct_dbg.join(&exe);
+    fs::write(&direct_dbg_bin, b"stub").expect("write direct debug bin");
+    assert_eq!(binnacle::find_binary(&root, "keel"), Some(direct_dbg_bin));
+
+    // Release wins over debug within the same prefix.
+    let direct_rel = root.join("keel").join("target").join("release");
+    fs::create_dir_all(&direct_rel).expect("mkdir direct release");
+    let direct_rel_bin = direct_rel.join(&exe);
+    fs::write(&direct_rel_bin, b"stub").expect("write direct release bin");
+    assert_eq!(binnacle::find_binary(&root, "keel"), Some(direct_rel_bin));
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn table_and_doctor_support_table_and_markdown_formats() {
+    let root = stub_root("formats_cli");
+
+    let tbl = binnacle(&root, &["table", "--format", "table"]);
+    assert_eq!(tbl.status.code(), Some(0));
+    let tbl_out = String::from_utf8_lossy(&tbl.stdout);
+    assert!(tbl_out.contains("| Step | Tool      | Stage"));
+    assert!(tbl_out.contains("|    6 | keel      | trajectory evals"));
+
+    let md = binnacle(&root, &["table", "--format", "markdown"]);
+    assert_eq!(md.status.code(), Some(0));
+    let md_out = String::from_utf8_lossy(&md.stdout);
+    assert!(md_out.contains("| Step | Tool | Stage |"));
+    assert!(md_out.contains("| 15 | `tether` | close the loop |"));
+
+    let doc_rows = vec![
+        binnacle::DoctorRow {
+            step: 1,
+            tool: "reval",
+            binary: Some("Tools/reval/target/release/reval".into()),
+            responds: true,
+        },
+        binnacle::DoctorRow {
+            step: 2,
+            tool: "gild",
+            binary: None,
+            responds: false,
+        },
+    ];
+    let doc_md =
+        binnacle::format_doctor(&doc_rows, binnacle::OutputFormat::Markdown).expect("format md");
+    assert!(doc_md.contains("| 1 | `reval` | ✅ Responding | `Tools/reval/target/release/reval` |"));
+    assert!(doc_md.contains("| 2 | `gild` | ❌ Missing | - |"));
+
+    let bad = binnacle(&root, &["table", "--format", "xml"]);
+    assert_eq!(bad.status.code(), Some(2));
+}
+
+#[test]
+fn build_missing_tools_fails_closed_when_compiler_errors() {
+    let root = scratch("autobuild-fail");
+    let keel_dir = root.join("keel");
+    fs::create_dir_all(&keel_dir).expect("mkdir keel");
+    fs::write(keel_dir.join("Cargo.toml"), "[package]\nname = \"keel\"\n")
+        .expect("write Cargo.toml");
+
+    // Passing the binnacle binary as a fake cargo executable causes `build --release`
+    // to exit with usage code 2, proving fail-closed error propagation.
+    let fake_cargo = Path::new(env!("CARGO_BIN_EXE_binnacle"));
+    let err = binnacle::build_missing_tools_with(&root, fake_cargo)
+        .expect_err("failed build must return Err");
+    assert!(err.contains("cargo build --release failed for keel"));
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn version_flag_prints_package_version() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_binnacle"))
+        .arg("--version")
+        .output()
+        .expect("binnacle --version should launch");
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stdout).starts_with("binnacle "));
+}

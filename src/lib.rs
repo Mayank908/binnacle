@@ -12,8 +12,12 @@
 #![forbid(unsafe_code)]
 
 use serde::Serialize;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+const SEARCH_PREFIXES: [&[&str]; 4] = [&[], &["Tools"], &[".."], &["..", "Tools"]];
+const BUILD_PROFILES: [&str; 2] = ["release", "debug"];
 
 pub struct Step {
     pub step: u8,
@@ -99,6 +103,27 @@ pub const STEPS: [Step; 15] = [
     },
 ];
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OutputFormat {
+    #[default]
+    Json,
+    Table,
+    Markdown,
+}
+
+impl OutputFormat {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw {
+            "json" => Ok(Self::Json),
+            "table" => Ok(Self::Table),
+            "markdown" | "md" => Ok(Self::Markdown),
+            other => Err(format!(
+                "unknown output format '{other}' (expected json, table, or markdown)"
+            )),
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub struct Envelope {
     pub step: u8,
@@ -118,6 +143,28 @@ pub struct DoctorRow {
     pub responds: bool,
 }
 
+fn apply_prefix(root: &Path, prefix: &[&str]) -> PathBuf {
+    prefix
+        .iter()
+        .fold(root.to_path_buf(), |acc, seg| acc.join(seg))
+}
+
+/// Detect the default workspace tools root relative to the current directory.
+#[must_use]
+pub fn detect_root() -> PathBuf {
+    for prefix in SEARCH_PREFIXES {
+        let base = if prefix.is_empty() {
+            PathBuf::from(".")
+        } else {
+            prefix.iter().fold(PathBuf::new(), |acc, seg| acc.join(seg))
+        };
+        if base.join("reval").is_dir() {
+            return base;
+        }
+    }
+    PathBuf::from(".")
+}
+
 #[must_use]
 pub fn find_step(tool: &str) -> Option<&'static Step> {
     STEPS
@@ -125,69 +172,30 @@ pub fn find_step(tool: &str) -> Option<&'static Step> {
         .find(|s| s.tool == tool || s.step.to_string() == tool)
 }
 
-/// Locate tool root directory under `<root>/<tool>`, sibling `<root>/../<tool>`, or `<root>/Tools/<tool>`.
+/// Locate tool root directory under `<root>/<tool>`, `<root>/Tools/<tool>`, `<root>/../<tool>`, or `<root>/../Tools/<tool>`.
 #[must_use]
 pub fn find_tool_dir(root: &Path, tool: &str) -> Option<PathBuf> {
-    let direct = root.join(tool);
-    if direct.is_dir() {
-        return Some(direct);
-    }
-    let in_tools = root.join("Tools").join(tool);
-    if in_tools.is_dir() {
-        return Some(in_tools);
-    }
-    let parent = root.join("..").join(tool);
-    if parent.is_dir() {
-        return Some(parent);
-    }
-    let parent_tools = root.join("..").join("Tools").join(tool);
-    if parent_tools.is_dir() {
-        return Some(parent_tools);
+    for prefix in SEARCH_PREFIXES {
+        let candidate = apply_prefix(root, prefix).join(tool);
+        if candidate.is_dir() {
+            return Some(candidate);
+        }
     }
     None
 }
 
 /// Locate a built binary under `<root>/<tool>/target/{release,debug}`, sibling paths,
-/// current executable's directory, ~/.cargo/bin, or system PATH.
+/// current executable's directory, `~/.cargo/bin`, or system `PATH`.
 #[must_use]
 pub fn find_binary(root: &Path, tool: &str) -> Option<PathBuf> {
     let exe = format!("{tool}{}", std::env::consts::EXE_SUFFIX);
-    let mut candidates = vec![
-        root.join(tool).join("target").join("release").join(&exe),
-        root.join(tool).join("target").join("debug").join(&exe),
-        root.join("Tools")
-            .join(tool)
-            .join("target")
-            .join("release")
-            .join(&exe),
-        root.join("Tools")
-            .join(tool)
-            .join("target")
-            .join("debug")
-            .join(&exe),
-        root.join("..")
-            .join(tool)
-            .join("target")
-            .join("release")
-            .join(&exe),
-        root.join("..")
-            .join(tool)
-            .join("target")
-            .join("debug")
-            .join(&exe),
-        root.join("..")
-            .join("Tools")
-            .join(tool)
-            .join("target")
-            .join("release")
-            .join(&exe),
-        root.join("..")
-            .join("Tools")
-            .join(tool)
-            .join("target")
-            .join("debug")
-            .join(&exe),
-    ];
+    let mut candidates = Vec::with_capacity(SEARCH_PREFIXES.len() * BUILD_PROFILES.len() + 3);
+    for prefix in SEARCH_PREFIXES {
+        let target_dir = apply_prefix(root, prefix).join(tool).join("target");
+        for profile in BUILD_PROFILES {
+            candidates.push(target_dir.join(profile).join(&exe));
+        }
+    }
 
     if let Ok(current_exe) = std::env::current_exe() {
         if let Some(bin_dir) = current_exe.parent() {
@@ -258,6 +266,53 @@ pub fn extract(env: &Envelope, pointer: &str) -> Result<Option<String>, String> 
     }))
 }
 
+/// Compile any missing local sibling tools using the specified `cargo` executable.
+/// Fails closed if any discovered local crate fails to compile.
+pub fn build_missing_tools_with(
+    root: &Path,
+    cargo_bin: &Path,
+) -> Result<Vec<&'static str>, String> {
+    let mut built = Vec::new();
+    for step in &STEPS {
+        if find_binary(root, step.tool).is_some() {
+            continue;
+        }
+        let Some(tool_dir) = find_tool_dir(root, step.tool) else {
+            continue;
+        };
+        if !tool_dir.join("Cargo.toml").is_file() {
+            continue;
+        }
+        let out = Command::new(cargo_bin)
+            .args(["build", "--release"])
+            .current_dir(&tool_dir)
+            .output()
+            .map_err(|e| {
+                format!(
+                    "could not launch cargo to build {} in {}: {e}",
+                    step.tool,
+                    tool_dir.display()
+                )
+            })?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            return Err(format!(
+                "cargo build --release failed for {} in {}:\n{}",
+                step.tool,
+                tool_dir.display(),
+                stderr.trim()
+            ));
+        }
+        built.push(step.tool);
+    }
+    Ok(built)
+}
+
+/// Compile any missing local sibling tools with `cargo build --release`.
+pub fn build_missing_tools(root: &Path) -> Result<Vec<&'static str>, String> {
+    build_missing_tools_with(root, Path::new("cargo"))
+}
+
 /// Check every step has a built binary that launches with `--help`.
 #[must_use]
 pub fn doctor(root: &Path) -> Vec<DoctorRow> {
@@ -277,4 +332,109 @@ pub fn doctor(root: &Path) -> Vec<DoctorRow> {
             }
         })
         .collect()
+}
+
+/// Render the 15-step evaluation table in JSON, aligned ASCII table, or Markdown format.
+pub fn format_steps(format: OutputFormat) -> Result<String, String> {
+    match format {
+        OutputFormat::Json => {
+            let rows: Vec<_> = STEPS
+                .iter()
+                .map(|s| serde_json::json!({"step": s.step, "name": s.name, "tool": s.tool}))
+                .collect();
+            serde_json::to_string_pretty(&rows)
+                .map_err(|e| format!("could not serialize step table: {e}"))
+        }
+        OutputFormat::Table => {
+            let mut out = String::new();
+            let border = "+------+-----------+--------------------------+";
+            let _ = writeln!(out, "{border}");
+            let _ = writeln!(out, "| Step | Tool      | Stage                    |");
+            let _ = writeln!(out, "{border}");
+            for s in &STEPS {
+                let _ = writeln!(out, "| {:>4} | {:<9} | {:<24} |", s.step, s.tool, s.name);
+            }
+            let _ = write!(out, "{border}");
+            Ok(out)
+        }
+        OutputFormat::Markdown => {
+            let mut out = String::new();
+            let _ = writeln!(out, "| Step | Tool | Stage |");
+            let _ = writeln!(out, "|---:|---|---|");
+            for (idx, s) in STEPS.iter().enumerate() {
+                if idx + 1 == STEPS.len() {
+                    let _ = write!(out, "| {} | `{}` | {} |", s.step, s.tool, s.name);
+                } else {
+                    let _ = writeln!(out, "| {} | `{}` | {} |", s.step, s.tool, s.name);
+                }
+            }
+            Ok(out)
+        }
+    }
+}
+
+/// Render `doctor` healthcheck rows in JSON, aligned ASCII table, or Markdown format.
+pub fn format_doctor(rows: &[DoctorRow], format: OutputFormat) -> Result<String, String> {
+    match format {
+        OutputFormat::Json => serde_json::to_string_pretty(rows)
+            .map_err(|e| format!("could not serialize doctor report: {e}")),
+        OutputFormat::Table => {
+            let bin_width = rows
+                .iter()
+                .map(|r| r.binary.as_deref().unwrap_or("-").len())
+                .max()
+                .unwrap_or(6)
+                .max(6);
+            let border = format!(
+                "+------+-----------+------------+-{}-+",
+                "-".repeat(bin_width)
+            );
+            let mut out = String::new();
+            let _ = writeln!(out, "{border}");
+            let _ = writeln!(
+                out,
+                "| Step | Tool      | Status     | {:<width$} |",
+                "Binary",
+                width = bin_width
+            );
+            let _ = writeln!(out, "{border}");
+            for r in rows {
+                let status = if r.responds { "Responding" } else { "Missing" };
+                let bin = r.binary.as_deref().unwrap_or("-");
+                let _ = writeln!(
+                    out,
+                    "| {:>4} | {:<9} | {:<10} | {:<width$} |",
+                    r.step,
+                    r.tool,
+                    status,
+                    bin,
+                    width = bin_width
+                );
+            }
+            let _ = write!(out, "{border}");
+            Ok(out)
+        }
+        OutputFormat::Markdown => {
+            let mut out = String::new();
+            let _ = writeln!(out, "| Step | Tool | Status | Binary |");
+            let _ = writeln!(out, "|---:|---|---|---|");
+            for (idx, r) in rows.iter().enumerate() {
+                let status = if r.responds {
+                    "✅ Responding"
+                } else {
+                    "❌ Missing"
+                };
+                let bin = r
+                    .binary
+                    .as_deref()
+                    .map_or_else(|| "-".to_owned(), |b| format!("`{b}`"));
+                if idx + 1 == rows.len() {
+                    let _ = write!(out, "| {} | `{}` | {} | {} |", r.step, r.tool, status, bin);
+                } else {
+                    let _ = writeln!(out, "| {} | `{}` | {} | {} |", r.step, r.tool, status, bin);
+                }
+            }
+            Ok(out)
+        }
+    }
 }

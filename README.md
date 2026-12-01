@@ -10,7 +10,7 @@
 [![Rust: 2021 / 1.82+](https://img.shields.io/badge/Rust-2021%20%2F%201.82%2B-orange.svg)](Cargo.toml)
 [![Zero-FFI](https://img.shields.io/badge/Dependencies-Zero--FFI%20Pure%20Rust-purple.svg)](Cargo.toml)
 
-[Quickstart](#60-second-quickstart) | [Why binnacle?](#why-binnacle) | [The 15 Checklist Steps](#the-15-evaluation-steps) | [Tool Inventory](#the-complete-tideos-eval-kit) | [Architecture](#architectural-foundations) | [Contributing](CONTRIBUTING.md)
+[Quickstart](#60-second-quickstart) | [Why binnacle?](#why-binnacle) | [The 15 Checklist Steps](#the-15-evaluation-steps) | [GitHub Actions Guide](docs/GITHUB_ACTIONS_GUIDE.md) | [Architecture](#architectural-foundations) | [Contributing](CONTRIBUTING.md)
 
 </div>
 
@@ -129,14 +129,25 @@ cargo build --release
 
 ### Inspect the Evaluation Table
 ```bash
+# Default JSON output (for CI & programmatic runners)
 binnacle table
+
+# Human-readable terminal table or Markdown table
+binnacle table --format table
+binnacle table --format markdown
 ```
 
 ### Healthcheck All 15 Tools
 ```bash
+# Inspect all 15 engines (JSON, aligned table, or PR-ready Markdown)
 binnacle doctor
+binnacle doctor --format table
+binnacle doctor --format markdown
+
+# Automatically compile any missing local sibling tool crates in release mode first
+binnacle doctor --build --format table
 ```
-> **Tip**: `binnacle doctor` automatically scans local directories, `Tools/<tool>`, `../<tool>`, `~/.cargo/bin`, and your system `PATH`. You can also supply a custom root directory with `--root <path>`.
+> **Tip**: `binnacle doctor` automatically scans local directories, `Tools/<tool>`, `../<tool>`, `~/.cargo/bin`, and your system `PATH`. You can also supply a custom root directory with `--root <path>`. For pull request gating in CI, see the [GitHub Actions Pull Request Gate Guide](docs/GITHUB_ACTIONS_GUIDE.md).
 
 ### Execute a Step or Tool
 ```bash
