@@ -1,7 +1,11 @@
-use std::{env, path::PathBuf, process::ExitCode};
+use binnacle::OutputFormat;
+use std::{
+    env,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 
-const USAGE: &str =
-    "usage: binnacle [--root <Tools dir>] table | doctor | run [--pointer </json/pointer>] <tool|step> [args...]";
+const USAGE: &str = "usage: binnacle [--root <Tools dir>] [--format <json|table|markdown>] table | doctor [--build] [--format <json|table|markdown>] | run [--pointer </json/pointer>] <tool|step> [args...]";
 
 fn emit<T: serde::Serialize>(v: &T) -> bool {
     match serde_json::to_string_pretty(v) {
@@ -16,85 +20,159 @@ fn emit<T: serde::Serialize>(v: &T) -> bool {
     }
 }
 
-fn main() -> ExitCode {
-    let mut args: Vec<String> = env::args().skip(1).collect();
-    let mut root = if std::path::Path::new("reval").is_dir() {
-        PathBuf::from(".")
-    } else if std::path::Path::new("Tools/reval").is_dir() {
-        PathBuf::from("Tools")
-    } else if std::path::Path::new("../reval").is_dir() {
-        PathBuf::from("..")
-    } else if std::path::Path::new("../Tools/reval").is_dir() {
-        PathBuf::from("../Tools")
-    } else {
-        PathBuf::from(".")
-    };
-    if args.first().map(String::as_str) == Some("--root") && args.len() >= 2 {
-        root = PathBuf::from(args.remove(1));
-        args.remove(0);
-    }
-    match args.first().map(String::as_str) {
-        Some("table") => {
-            if emit(
-                &binnacle::STEPS
-                    .iter()
-                    .map(|s| serde_json::json!({"step": s.step, "name": s.name, "tool": s.tool}))
-                    .collect::<Vec<_>>(),
-            ) {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::from(2)
+fn parse_format_args(
+    args: &[String],
+    allow_build: bool,
+    initial_format: OutputFormat,
+) -> Result<(OutputFormat, bool), String> {
+    let mut format = initial_format;
+    let mut build = false;
+    let mut idx = 0;
+    while idx < args.len() {
+        match args[idx].as_str() {
+            "--format" => {
+                let Some(raw) = args.get(idx + 1) else {
+                    return Err("--format needs a value: json, table, or markdown".to_owned());
+                };
+                format = OutputFormat::parse(raw)?;
+                idx += 2;
+            }
+            "--build" if allow_build => {
+                build = true;
+                idx += 1;
+            }
+            other => {
+                return Err(format!("unexpected argument '{other}'"));
             }
         }
-        Some("doctor") => {
-            let rows = binnacle::doctor(&root);
-            let ok = rows.iter().all(|r| r.responds);
-            if !emit(&rows) {
+    }
+    Ok((format, build))
+}
+
+fn cmd_doctor(root: &Path, args: &[String], initial_format: OutputFormat) -> ExitCode {
+    let (format, build) = match parse_format_args(args, true, initial_format) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    if build {
+        if let Err(e) = binnacle::build_missing_tools(root) {
+            eprintln!("error: {e}");
+            return ExitCode::from(1);
+        }
+    }
+    let rows = binnacle::doctor(root);
+    let ok = rows.iter().all(|r| r.responds);
+    match binnacle::format_doctor(&rows, format) {
+        Ok(rendered) => println!("{rendered}"),
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::from(2);
+        }
+    }
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+fn cmd_run(root: &Path, mut rest: &[String]) -> ExitCode {
+    let mut pointer = None;
+    if rest.first().map(String::as_str) == Some("--pointer") {
+        let Some(p) = rest.get(1) else {
+            eprintln!("error: --pointer needs a value, e.g. /passed");
+            return ExitCode::from(2);
+        };
+        pointer = Some(p.clone());
+        rest = &rest[2..];
+    }
+    let Some((tool, tool_args)) = rest.split_first() else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    match binnacle::run_tool(root, tool, tool_args) {
+        Ok(env) => {
+            if let Some(p) = pointer {
+                match binnacle::extract(&env, &p) {
+                    Ok(Some(s)) => println!("{s}"),
+                    Ok(None) => {
+                        eprintln!("error: pointer '{p}' not found in envelope");
+                        return ExitCode::from(2);
+                    }
+                    Err(e) => {
+                        eprintln!("error: {e}");
+                        return ExitCode::from(2);
+                    }
+                }
+            } else if !emit(&env) {
                 return ExitCode::from(2);
             }
-            if ok {
+            if env.passed {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::from(1)
             }
         }
-        Some("run") => {
-            let mut rest = &args[1..];
-            let mut pointer = None;
-            if rest.first().map(String::as_str) == Some("--pointer") {
-                let Some(p) = rest.get(1) else {
-                    eprintln!("error: --pointer needs a value, e.g. /passed");
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let mut args: Vec<String> = env::args().skip(1).collect();
+    if args.len() == 1 && matches!(args[0].as_str(), "--version" | "-V") {
+        println!("binnacle {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
+
+    let mut root = binnacle::detect_root();
+    let mut global_format = OutputFormat::Json;
+    loop {
+        match args.first().map(String::as_str) {
+            Some("--root") => {
+                if args.len() < 2 {
+                    eprintln!("error: --root needs a directory path");
+                    return ExitCode::from(2);
+                }
+                root = PathBuf::from(args.remove(1));
+                args.remove(0);
+            }
+            Some("--format") => {
+                let Some(raw) = args.get(1) else {
+                    eprintln!("error: --format needs a value: json, table, or markdown");
                     return ExitCode::from(2);
                 };
-                pointer = Some(p.clone());
-                rest = &rest[2..];
-            }
-            let Some((tool, tool_args)) = rest.split_first() else {
-                eprintln!("{USAGE}");
-                return ExitCode::from(2);
-            };
-            match binnacle::run_tool(&root, tool, tool_args) {
-                Ok(env) => {
-                    if let Some(p) = pointer {
-                        match binnacle::extract(&env, &p) {
-                            Ok(Some(s)) => println!("{s}"),
-                            Ok(None) => {
-                                eprintln!("error: pointer '{p}' not found in envelope");
-                                return ExitCode::from(2);
-                            }
-                            Err(e) => {
-                                eprintln!("error: {e}");
-                                return ExitCode::from(2);
-                            }
-                        }
-                    } else if !emit(&env) {
+                match OutputFormat::parse(raw) {
+                    Ok(fmt) => global_format = fmt,
+                    Err(e) => {
+                        eprintln!("error: {e}");
                         return ExitCode::from(2);
                     }
-                    if env.passed {
-                        ExitCode::SUCCESS
-                    } else {
-                        ExitCode::from(1)
-                    }
+                }
+                args.drain(..2);
+            }
+            _ => break,
+        }
+    }
+
+    match args.first().map(String::as_str) {
+        Some("table") => {
+            let (format, _) = match parse_format_args(&args[1..], false, global_format) {
+                Ok(parsed) => parsed,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return ExitCode::from(2);
+                }
+            };
+            match binnacle::format_steps(format) {
+                Ok(rendered) => {
+                    println!("{rendered}");
+                    ExitCode::SUCCESS
                 }
                 Err(e) => {
                     eprintln!("error: {e}");
@@ -102,6 +180,8 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some("doctor") => cmd_doctor(&root, &args[1..], global_format),
+        Some("run") => cmd_run(&root, &args[1..]),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
