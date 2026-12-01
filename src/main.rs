@@ -24,9 +24,11 @@ fn parse_format_args(
     args: &[String],
     allow_build: bool,
     initial_format: OutputFormat,
-) -> Result<(OutputFormat, bool), String> {
+    initial_root: &Path,
+) -> Result<(OutputFormat, bool, PathBuf), String> {
     let mut format = initial_format;
     let mut build = false;
+    let mut root = initial_root.to_path_buf();
     let mut idx = 0;
     while idx < args.len() {
         match args[idx].as_str() {
@@ -35,6 +37,13 @@ fn parse_format_args(
                     return Err("--format needs a value: json, table, or markdown".to_owned());
                 };
                 format = OutputFormat::parse(raw)?;
+                idx += 2;
+            }
+            "--root" => {
+                let Some(dir) = args.get(idx + 1) else {
+                    return Err("--root needs a directory path".to_owned());
+                };
+                root = PathBuf::from(dir);
                 idx += 2;
             }
             "--build" if allow_build => {
@@ -46,11 +55,11 @@ fn parse_format_args(
             }
         }
     }
-    Ok((format, build))
+    Ok((format, build, root))
 }
 
-fn cmd_doctor(root: &Path, args: &[String], initial_format: OutputFormat) -> ExitCode {
-    let (format, build) = match parse_format_args(args, true, initial_format) {
+fn cmd_doctor(default_root: &Path, args: &[String], initial_format: OutputFormat) -> ExitCode {
+    let (format, build, root) = match parse_format_args(args, true, initial_format, default_root) {
         Ok(parsed) => parsed,
         Err(e) => {
             eprintln!("error: {e}");
@@ -58,12 +67,12 @@ fn cmd_doctor(root: &Path, args: &[String], initial_format: OutputFormat) -> Exi
         }
     };
     if build {
-        if let Err(e) = binnacle::build_missing_tools(root) {
+        if let Err(e) = binnacle::build_missing_tools(&root) {
             eprintln!("error: {e}");
             return ExitCode::from(1);
         }
     }
-    let rows = binnacle::doctor(root);
+    let rows = binnacle::doctor(&root);
     let ok = rows.iter().all(|r| r.responds);
     match binnacle::format_doctor(&rows, format) {
         Ok(rendered) => println!("{rendered}"),
@@ -176,7 +185,7 @@ fn main() -> ExitCode {
 
     match args.first().map(String::as_str) {
         Some("table") => {
-            let (format, _) = match parse_format_args(&args[1..], false, global_format) {
+            let (format, _, _) = match parse_format_args(&args[1..], false, global_format, &root) {
                 Ok(parsed) => parsed,
                 Err(e) => {
                     eprintln!("error: {e}");
