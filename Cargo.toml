@@ -6,7 +6,6 @@ rust-version = "1.82"
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/TechTideOhio/binnacle"
-homepage = "https://github.com/TechTideOhio/binnacle"
 keywords = ["evaluation", "agents", "testing", "llm", "cli"]
 categories = ["command-line-utilities", "development-tools::testing"]
 description = "Binnacle: one Rust evaluator agent entry point that drives the 15-tool TideOS Eval Kit through its CLIs."
