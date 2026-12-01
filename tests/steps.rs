@@ -376,3 +376,16 @@ fn version_flag_prints_package_version() {
     assert_eq!(out.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&out.stdout).starts_with("binnacle "));
 }
+
+#[test]
+fn quiet_flag_suppresses_stdout_and_preserves_exit_codes() {
+    let root = stub_root("quiet_flag");
+
+    let ok = binnacle(&root, &["run", "--quiet", "keel", "table"]);
+    assert_eq!(ok.status.code(), Some(0));
+    assert_eq!(ok.stdout, b"");
+
+    let fail = binnacle(&root, &["run", "-q", "keel"]);
+    assert_eq!(fail.status.code(), Some(1));
+    assert_eq!(fail.stdout, b"");
+}
