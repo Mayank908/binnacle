@@ -101,7 +101,7 @@ cargo install --git https://github.com/TechTideOhio/binnacle
 ```
 
 ### Option 2: Pre-Built Release Binaries
-Pre-compiled standalone binaries for Windows (`x86_64`), macOS (`x86_64`), and Linux (`x86_64`) are available on the [Latest Releases](https://github.com/TechTideOhio/binnacle/releases/latest) page.
+Pre-compiled standalone binaries for Windows (`x86_64`), macOS (`x86_64`, `aarch64`), and Linux (`x86_64`, `aarch64`) each with a `.sha256` checksum that the installers verify. Windows ARM64 runs the `x86_64` build under emulation. Download from the [Latest Releases](https://github.com/TechTideOhio/binnacle/releases/latest) page.
 
 #### Windows (PowerShell)
 ```powershell
@@ -148,7 +148,12 @@ binnacle run tide-rill gate examples/synthetic.json examples/thresholds-pass.jso
 
 # Check cost-latency Pareto trade-offs (Step 14 / tare)
 binnacle run tare table
+
+# Print a single envelope field instead of the full JSON (no jq needed)
+binnacle run --pointer /passed keel check --suite packs/softfactory.toml --root .
 ```
+> binnacle's own flags go between `run` and the tool name; everything after the tool name is passed to the tool unchanged.
+> `--pointer ""` prints the whole envelope as compact JSON. The `--pointer=/x` form is not supported; use `--pointer /x`.
 
 ---
 
