@@ -24,7 +24,7 @@ try {
     Invoke-WebRequest -Uri $Asset.browser_download_url -OutFile $TempZip -UseBasicParsing
 } catch {
     $Asset = $null
-    Write-Host "Notice: Release asset download encountered ($($_.Exception.Message)). Building via cargo install..." -ForegroundColor Yellow
+    $DownloadError = $_.Exception.Message
 }
 
 if ($Asset) {
@@ -43,7 +43,7 @@ if ($Asset) {
     Expand-Archive -Path $TempZip -DestinationPath $InstallDir -Force
     Remove-Item -Force $TempZip
 } else {
-    Write-Host "Notice: Release asset download encountered ($($_.Exception.Message)). Building via cargo install..." -ForegroundColor Yellow
+    Write-Host "Notice: Release asset download encountered ($DownloadError). Building via cargo install..." -ForegroundColor Yellow
     cargo install --git "https://github.com/$Repo"
     $InstallDir = Join-Path $env:USERPROFILE ".cargo\bin"
 }
