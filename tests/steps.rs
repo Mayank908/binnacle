@@ -100,9 +100,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::{fs, process};
 
-use binnacle::{find_tool_dir, run_tool};
 #[cfg(unix)]
 use binnacle::{doctor, find_binary};
+use binnacle::{find_tool_dir, run_tool};
 
 /// Serialises tests that write and then execute fake binaries. Without it, a
 /// concurrent fork can inherit a still-open write handle and make `exec` fail
