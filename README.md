@@ -178,6 +178,18 @@ binnacle run --pointer /passed keel check --suite packs/softfactory.toml --root 
 
 ---
 
+## Contributors
+
+Thank you to everyone contributing to **Binnacle** and the TideOS Eval Kit:
+
+- [@Alexi5000](https://github.com/Alexi5000) - Creator & Maintainer
+- [@Yasas-Sri](https://github.com/Yasas-Sri) - Envelope field extraction via `--pointer` ([#7](https://github.com/TechTideOhio/binnacle/pull/7))
+- [@Mayank908](https://github.com/Mayank908) - Discovery, envelope, and `doctor` integration test suite ([#12](https://github.com/TechTideOhio/binnacle/pull/12))
+
+See the full [Contributors graph](https://github.com/TechTideOhio/binnacle/graphs/contributors) and [CHANGELOG.md](CHANGELOG.md).
+
+---
+
 ## License
 
 MIT License. Copyright (c) 2026 Alex & TechTide contributors.
