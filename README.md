@@ -162,6 +162,9 @@ binnacle run tare table
 
 # Print a single envelope field instead of the full JSON (no jq needed)
 binnacle run --pointer /passed keel check --suite packs/softfactory.toml --root .
+
+# Run silently in pre-commit or shell conditionals (exit 0 = pass, 1 = fail)
+binnacle run --quiet assay repo .
 ```
 > binnacle's own flags go between `run` and the tool name; everything after the tool name is passed to the tool unchanged.
 > `--pointer ""` prints the whole envelope as compact JSON. The `--pointer=/x` form is not supported; use `--pointer /x`.

@@ -5,7 +5,7 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "usage: binnacle [--root <Tools dir>] [--format <json|table|markdown>] table | doctor [--build] [--format <json|table|markdown>] | run [--pointer </json/pointer>] <tool|step> [args...]";
+const USAGE: &str = "usage: binnacle [--root <Tools dir>] [--format <json|table|markdown>] table | doctor [--build] [--format <json|table|markdown>] | run [--quiet|-q] [--pointer </json/pointer>] <tool|step> [args...]";
 
 fn emit<T: serde::Serialize>(v: &T) -> bool {
     match serde_json::to_string_pretty(v) {
@@ -81,13 +81,23 @@ fn cmd_doctor(root: &Path, args: &[String], initial_format: OutputFormat) -> Exi
 
 fn cmd_run(root: &Path, mut rest: &[String]) -> ExitCode {
     let mut pointer = None;
-    if rest.first().map(String::as_str) == Some("--pointer") {
-        let Some(p) = rest.get(1) else {
-            eprintln!("error: --pointer needs a value, e.g. /passed");
-            return ExitCode::from(2);
-        };
-        pointer = Some(p.clone());
-        rest = &rest[2..];
+    let mut quiet = false;
+    loop {
+        match rest.first().map(String::as_str) {
+            Some("--quiet" | "-q") => {
+                quiet = true;
+                rest = &rest[1..];
+            }
+            Some("--pointer") => {
+                let Some(p) = rest.get(1) else {
+                    eprintln!("error: --pointer needs a value, e.g. /passed");
+                    return ExitCode::from(2);
+                };
+                pointer = Some(p.clone());
+                rest = &rest[2..];
+            }
+            _ => break,
+        }
     }
     let Some((tool, tool_args)) = rest.split_first() else {
         eprintln!("{USAGE}");
@@ -97,7 +107,11 @@ fn cmd_run(root: &Path, mut rest: &[String]) -> ExitCode {
         Ok(env) => {
             if let Some(p) = pointer {
                 match binnacle::extract(&env, &p) {
-                    Ok(Some(s)) => println!("{s}"),
+                    Ok(Some(s)) => {
+                        if !quiet {
+                            println!("{s}");
+                        }
+                    }
                     Ok(None) => {
                         eprintln!("error: pointer '{p}' not found in envelope");
                         return ExitCode::from(2);
@@ -107,7 +121,7 @@ fn cmd_run(root: &Path, mut rest: &[String]) -> ExitCode {
                         return ExitCode::from(2);
                     }
                 }
-            } else if !emit(&env) {
+            } else if !quiet && !emit(&env) {
                 return ExitCode::from(2);
             }
             if env.passed {
