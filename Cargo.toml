@@ -1,10 +1,35 @@
 [package]
 name = "binnacle-eval"
-version = "0.0.1"
+version = "0.1.0"
 edition = "2021"
 rust-version = "1.82"
 license = "MIT"
+readme = "README.md"
+repository = "https://github.com/TechTideOhio/binnacle"
+keywords = ["evaluation", "agents", "testing", "llm", "cli"]
+categories = ["command-line-utilities", "development-tools::testing"]
 description = "Binnacle: one Rust evaluator agent entry point that drives the 15-tool TideOS Eval Kit through its CLIs."
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/binnacle-{ target-family }-{ target-arch }{ archive-suffix }"
+bin-dir = "{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-unknown-linux-gnu]
+pkg-url = "{ repo }/releases/download/v{ version }/binnacle-linux-x86_64.tar.gz"
+
+[package.metadata.binstall.overrides.aarch64-unknown-linux-gnu]
+pkg-url = "{ repo }/releases/download/v{ version }/binnacle-linux-aarch64.tar.gz"
+
+[package.metadata.binstall.overrides.x86_64-apple-darwin]
+pkg-url = "{ repo }/releases/download/v{ version }/binnacle-macos-x86_64.tar.gz"
+
+[package.metadata.binstall.overrides.aarch64-apple-darwin]
+pkg-url = "{ repo }/releases/download/v{ version }/binnacle-macos-aarch64.tar.gz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/binnacle-windows-x86_64.zip"
+pkg-fmt = "zip"
 
 [[bin]]
 name = "binnacle"
